@@ -84,17 +84,11 @@ static char *ispmem;
 module_param(ispmem, charp, 0444);
 MODULE_PARM_DESC(ispmem, "fallback SIZE@BASE of the temporal noise reduction and WDR buffers if the device tree has no ispmem region");
 
-static void tx_isp_pdev_release(struct device *dev)
-{
-}
-
-static u64 tx_isp_dma_mask = DMA_BIT_MASK(32);
-
-static struct resource tx_isp_csi_resource[] = {
+static const struct resource tx_isp_csi_resource[] = {
 	{
 		.name = "mipi_csi",
 		.start = MIPI_CSI_IOBASE,
-		.end = MIPI_CSI_IOBASE + 0x1000,
+		.end = MIPI_CSI_IOBASE + 0x1000 - 1,
 		.flags = IORESOURCE_MEM,
 	},
 };
@@ -109,11 +103,11 @@ static struct tx_isp_subdev_platform_data tx_isp_subdev_csi = {
 	.clk_num = ARRAY_SIZE(tx_csi_clk_info),
 };
 
-static struct resource tx_isp_vic_resource[] = {
+static const struct resource tx_isp_vic_resource[] = {
 	{
 		.name = "isp_vic",
 		.start = ISP_VIC_IOBASE,
-		.end = ISP_VIC_IOBASE + 0x10000,
+		.end = ISP_VIC_IOBASE + 0x10000 - 1,
 		.flags = IORESOURCE_MEM,
 	},
 };
@@ -122,11 +116,11 @@ static struct tx_isp_subdev_platform_data tx_isp_subdev_vic = {
 	.grp_id = TX_ISP_VIC_GRP_IDX,
 };
 
-static struct resource tx_isp_core_resource[] = {
+static const struct resource tx_isp_core_resource[] = {
 	{
 		.name = "isp_core",
 		.start = ISP_CORE_IOBASE,
-		.end = ISP_CORE_IOBASE + 0x80000,
+		.end = ISP_CORE_IOBASE + 0x80000 - 1,
 		.flags = IORESOURCE_MEM,
 	},
 };
@@ -146,7 +140,7 @@ static struct resource tx_isp_device_resource[] = {
 	{
 		.name = "isp_device_irq",
 		.start = ISP_IRQ_IOBASE,
-		.end = ISP_IRQ_IOBASE + 0x10000,
+		.end = ISP_IRQ_IOBASE + 0x10000 - 1,
 		.flags = IORESOURCE_MEM,
 	},
 	{
@@ -159,27 +153,48 @@ static struct tx_isp_subdev_platform_data tx_isp_subdev_video_in = {
 	.grp_id = TX_ISP_VIDEO_IN_GRP_IDX,
 };
 
+/*
+ * Templates only: every probe registers fresh devices from them
+ * (platform_device_register_full() copies the resources and the platform
+ * data).  A registered struct device must not be registered again after
+ * its release, so the static devices broke an unbind/bind of the glue.
+ */
+struct tx_isp_pdev_tmpl {
+	const char *name;
+	const void *data;
+	size_t size_data;
+	const struct resource *res;
+	unsigned int num_res;
+};
+
 #define TX_ISP_PDEV(_name, _pdata, _res)				\
 	{								\
 		.name = _name,						\
-		.id = -1,						\
-		.dev = {						\
-			.dma_mask = &tx_isp_dma_mask,			\
-			.coherent_dma_mask = DMA_BIT_MASK(32),		\
-			.platform_data = _pdata,			\
-			.release = tx_isp_pdev_release,			\
-		},							\
-		.num_resources = ARRAY_SIZE(_res),			\
-		.resource = _res,					\
+		.data = _pdata,						\
+		.size_data = sizeof(*(_pdata)),				\
+		.res = _res,						\
+		.num_res = ARRAY_SIZE(_res),				\
 	}
 
 /* the core, VIC and CSI are only data holders for tx-isp, which binds last */
-static struct platform_device tx_isp_pdevs[] = {
+static const struct tx_isp_pdev_tmpl tx_isp_pdev_tmpls[] = {
 	TX_ISP_PDEV(TX_ISP_CORE_NAME, &tx_isp_subdev_core, tx_isp_core_resource),
 	TX_ISP_PDEV(TX_ISP_VIC_NAME, &tx_isp_subdev_vic, tx_isp_vic_resource),
 	TX_ISP_PDEV(TX_ISP_CSI_NAME, &tx_isp_subdev_csi, tx_isp_csi_resource),
 	TX_ISP_PDEV("tx-isp", &tx_isp_subdev_video_in, tx_isp_device_resource),
 };
+
+static struct platform_device *tx_isp_pdevs[ARRAY_SIZE(tx_isp_pdev_tmpls)];
+
+static void tx_isp_unregister_pdevs(void)
+{
+	int i;
+
+	for (i = ARRAY_SIZE(tx_isp_pdevs) - 1; i >= 0; i--) {
+		platform_device_unregister(tx_isp_pdevs[i]);
+		tx_isp_pdevs[i] = NULL;
+	}
+}
 
 static void tx_isp_release_keep_clks(void)
 {
@@ -238,16 +253,29 @@ static int tx_isp_glue_probe(struct platform_device *pdev)
 			goto err_clks;
 		}
 	}
-	for (i = 0; i < ARRAY_SIZE(tx_isp_pdevs); i++) {
-		tx_isp_pdevs[i].dev.parent = &pdev->dev;
-		ret = platform_device_register(&tx_isp_pdevs[i]);
-		if (ret)
+	for (i = 0; i < ARRAY_SIZE(tx_isp_pdev_tmpls); i++) {
+		const struct tx_isp_pdev_tmpl *t = &tx_isp_pdev_tmpls[i];
+		struct platform_device_info info = {
+			.parent = &pdev->dev,
+			.name = t->name,
+			.id = PLATFORM_DEVID_NONE,
+			.res = t->res,
+			.num_res = t->num_res,
+			.data = t->data,
+			.size_data = t->size_data,
+			.dma_mask = DMA_BIT_MASK(32),
+		};
+
+		tx_isp_pdevs[i] = platform_device_register_full(&info);
+		if (IS_ERR(tx_isp_pdevs[i])) {
+			ret = PTR_ERR(tx_isp_pdevs[i]);
+			tx_isp_pdevs[i] = NULL;
 			goto err;
+		}
 	}
 	return 0;
 err:
-	while (--i >= 0)
-		platform_device_unregister(&tx_isp_pdevs[i]);
+	tx_isp_unregister_pdevs();
 err_clks:
 	tx_isp_release_keep_clks();
 	of_node_put(tx_isp_np);
@@ -257,10 +285,7 @@ err_clks:
 
 static void tx_isp_glue_remove(struct platform_device *pdev)
 {
-	int i;
-
-	for (i = ARRAY_SIZE(tx_isp_pdevs) - 1; i >= 0; i--)
-		platform_device_unregister(&tx_isp_pdevs[i]);
+	tx_isp_unregister_pdevs();
 	tx_isp_release_keep_clks();
 	of_node_put(tx_isp_np);
 	tx_isp_np = NULL;
