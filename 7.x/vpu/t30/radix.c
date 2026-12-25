@@ -416,8 +416,7 @@ static long vpu_wait_complete(struct device *dev, struct channel_node * const cn
 	long ret = 0, bsreadcnt = 3;
 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
 
-hard_vpu_wait_restart:
-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+	ret = wait_for_completion_killable_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
 	while ((bsreadcnt-- > 0) && (ret > 0) && (vpu->bslen == 0)) {
 		vpu->bslen = vpu_readl(vpu, RADIX_SDE_BASE + RADIX_REG_SDE_SLBL);
 		if (vpu->bslen == 0) {
@@ -429,8 +428,12 @@ hard_vpu_wait_restart:
 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
 		ret = 0;
 	} else if (ret == -ERESTARTSYS) {
-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
-		goto hard_vpu_wait_restart;
+		/* killable wait: only a fatal signal gets here; stop the core, no restart */
+		dev_dbg(vpu->vpu.dev, "[%d:%d] fatal signal, stopping the core\n", current->tgid, current->pid);
+		if (vpu_reset(dev) < 0)
+			dev_warn(dev, "vpu reset failed\n");
+		vpu->bslen = 0;
+		ret = -EINTR;
 	} else {
 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
 		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_STAT));
