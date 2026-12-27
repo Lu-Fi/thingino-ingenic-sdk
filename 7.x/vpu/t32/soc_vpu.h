@@ -4,6 +4,7 @@
 #include <linux/types.h>
 #include <linux/completion.h>
 #include <linux/spinlock.h>
+#include <linux/wait.h>
 #include <linux/miscdevice.h>
 #define SOC_VPU_VERSION		"1.0.0-03203fd46d"
 
@@ -73,6 +74,9 @@ enum vpu_phase {
 #define FIND_VPU_TRY_TIME_THRESHOLD (5000)
 #endif
 
+/* longest wait for a VPU id that is busy */
+#define FIND_VPU_WAIT_MS (FIND_VPU_TRY_TIME_THRESHOLD * 2)
+
 struct vpu_list {
 	struct list_head	list;		/* the list of this struct list */
 	struct list_head	*vlist;		/* the list of vpu list to be register */
@@ -86,6 +90,7 @@ struct vpu_list {
 struct free_vpu_list {
 	struct list_head	fvlist_head;
 	struct completion	vdone;		/* channel complete */
+	wait_queue_head_t	vwq;		/* a VPU went back to the list */
 	spinlock_t		slock;		/* done lock */
 };
 

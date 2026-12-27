@@ -425,13 +425,34 @@ err_copy_from_user:
 	return ret;
 }
 
+/* is a VPU with this id on the free list? */
+static bool soc_vpu_id_free(struct free_vpu_list *fvlist, int vpu_id)
+{
+	unsigned long flags;
+	struct vpu_list *vl;
+	bool found = false;
+
+	spin_lock_irqsave(&fvlist->slock, flags);
+	list_for_each_entry(vl, &fvlist->fvlist_head, list) {
+		struct vpu *v = list_entry(vl->vlist, struct vpu, vlist);
+
+		if ((v->vpu_id & vpu_id) == vpu_id) {
+			found = true;
+			break;
+		}
+	}
+	spin_unlock_irqrestore(&fvlist->slock, flags);
+
+	return found;
+}
+
 static long soc_vpu_request(struct soc_channel *sc, struct channel_node *cnode)
 {
 	long ret = 0;
 	unsigned long fvflag = 0, vlflag = 0;
 	struct free_vpu_list *fvlist = NULL;
 	struct vpu_list *vlist = NULL;
-	volatile int find_vpu_try_times = 0;
+	unsigned long find_deadline = 0;
 
 	fvlist = list_entry(sc->fvlist_head, struct free_vpu_list, fvlist_head);
 
@@ -465,12 +486,17 @@ find_vpu_try_point:
 				vlist = vlist_ptr;
 				vpu = vpu_ptr;
 			} else {
-				if (find_vpu_try_times++ < FIND_VPU_TRY_TIME_THRESHOLD) {
+				if (!find_deadline)
+					find_deadline = (jiffies + msecs_to_jiffies(FIND_VPU_WAIT_MS)) | 1;
+				if (time_before(jiffies, find_deadline)) {
 					complete(&fvlist->vdone);
 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
+					/* short sleeps, so that a kill gets out */
+					wait_event_timeout(fvlist->vwq,
+							   soc_vpu_id_free(fvlist, cnode->vpu_id),
+							   msecs_to_jiffies(50));
 					if (fatal_signal_pending(current))
 						return -EINTR;
-					usleep_range(2000, 2500);
 					goto find_vpu_try_point;
 				} else {
 					/* no VPU was taken: give the count back */
@@ -525,6 +551,7 @@ err_vpu_open:
 	list_add_tail(cnode->vlist, &fvlist->fvlist_head);
 	complete(&fvlist->vdone);
 	spin_unlock_irqrestore(&fvlist->slock, fvflag);
+	wake_up_all(&fvlist->vwq);
 	cnode->vlist = NULL;
 err_not_find_request_vpu:
 err_fvlist_empty:
@@ -547,6 +574,7 @@ static long soc_vpu_release_internal(struct soc_channel *sc, struct vpu_list *vl
 				complete(&fvlist->vdone);
 				vlist->phase = RELASE_VPU;
 				spin_unlock_irqrestore(&fvlist->slock, fvflag);
+				wake_up_all(&fvlist->vwq);
 			}
 		}
 	}
@@ -1464,6 +1492,7 @@ int soc_channel_init(void)
 	/* 3. init fvlist */
 	INIT_LIST_HEAD(&fvlist->fvlist_head);
 	init_completion(&fvlist->vdone);
+	init_waitqueue_head(&fvlist->vwq);
 	for (i = 0; i < vpu_node_num; i++) {
 		list_add_tail(&vpu_list[i].list, &fvlist->fvlist_head);
 		complete(&fvlist->vdone);
