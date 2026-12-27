@@ -187,6 +187,7 @@ void helix_show_internal_state(struct jz_vpu_helix *vpu)
 static long vpu_start(struct device *dev, const struct channel_node * const cnode)
 {
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+	unsigned long flags;
 	//struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
 
 #ifdef DUMP_HELIX_REG
@@ -194,6 +195,13 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 	helix_show_internal_state(vpu);
 	dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state end------\n", __func__, __LINE__);
 #endif
+
+	/* the core was reset: drop what an abandoned job left behind */
+	spin_lock_irqsave(&vpu->slock, flags);
+	reinit_completion(&vpu->done);
+	vpu->bslen = 0;
+	vpu->status = 0;
+	spin_unlock_irqrestore(&vpu->slock, flags);
 
     vpu_writel(vpu, REG_SCH_GLBC, SCH_GLBC_HIAXI | SCH_INTE_RESERR | SCH_INTE_ACFGERR
             | SCH_INTE_BSERR | SCH_INTE_ENDF);

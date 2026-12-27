@@ -207,6 +207,7 @@ static bool helix_task_copy(struct jz_vpu_helix *vpu, phys_addr_t pa)
 static long vpu_start(struct device *dev, const struct channel_node * const cnode)
 {
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+	unsigned long flags;
 
 	if (!helix_task_copy(vpu, cnode->dma_addr)) {
 		dev_err_ratelimited(dev, "[%d:%d] the task at 0x%08x is not a task list, not started\n",
@@ -221,6 +222,13 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 	helix_show_internal_state(vpu);
 	dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state end------\n", __func__, __LINE__);
 #endif
+
+	/* the core was reset: drop what an abandoned job left behind */
+	spin_lock_irqsave(&vpu->slock, flags);
+	reinit_completion(&vpu->done);
+	vpu->bslen = 0;
+	vpu->status = 0;
+	spin_unlock_irqrestore(&vpu->slock, flags);
 
     vpu_writel(vpu, REG_SCH_GLBC, SCH_GLBC_HIAXI | SCH_INTE_RESERR | SCH_INTE_ACFGERR
             | SCH_INTE_BSERR | SCH_INTE_ENDF);
