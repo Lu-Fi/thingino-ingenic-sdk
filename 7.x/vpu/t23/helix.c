@@ -355,8 +355,18 @@ static long vpu_wait_bs_complete(struct device *dev, struct channel_node *cnode)
 	unsigned int bs_paddr;
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
 
-hard_vpu_wait_bs_restart:
 	ret = wait_for_completion_killable_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+	if (ret <= 0) {
+		/* no interrupt came: vpu->status and bslen are from an earlier one */
+		if (ret == 0)
+			dev_warn(dev, "[%d:%d] wait_for_bs_completion timeout\n", current->tgid, current->pid);
+		if (vpu_reset(dev) < 0)
+			dev_warn(dev, "vpu reset failed\n");
+		vpu->bslen = 0;
+		bs_cnt = 0;
+		/* < 0: only a fatal signal ends the killable wait */
+		return ret ? -EINTR : -1;
+	}
 	vpu_stat = vpu->status;
 	bs_paddr = vpu_readl(vpu, REG_EMC_BS_ADDR);
 
@@ -385,17 +395,8 @@ hard_vpu_wait_bs_restart:
 		if ((ret > 0) && vpu->bslen) {
 			ret = 0;
 			dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
-		} else if (ret == -ERESTARTSYS) {
-			/* killable wait: only a fatal signal gets here; stop the core, no restart */
-			dev_dbg(vpu->vpu.dev, "[%d:%d] fatal signal, stopping the core\n", current->tgid, current->pid);
-			if (vpu_reset(dev) < 0)
-				dev_warn(dev, "vpu reset failed\n");
-			vpu->bslen = 0;
-			bs_cnt = 0;
-			ret = -EINTR;
-			return ret;
 		} else {
-			dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+			dev_warn(dev, "[%d:%d] bs wait: finished without a length\n", current->tgid, current->pid);
 			//dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu,REG_SCH_STAT));
 			//dev_warn(dev, "vdma_task = %x\n", vpu_readl(vpu,REG_VDMA_TASKST));
 			//dev_warn(dev, "ret = %ld\n", ret);
@@ -407,7 +408,8 @@ hard_vpu_wait_bs_restart:
 			if (vpu_reset(dev) < 0) {
 				dev_warn(dev, "vpu reset failed\n");
 			}
-			goto hard_vpu_wait_bs_restart;
+			bs_cnt = 0;
+			return -1;
 		}
 		cnode->output_len = vpu->bslen;
 		cnode->status = vpu->status;
@@ -452,17 +454,8 @@ hard_vpu_wait_bs_restart:
 		if ((ret > 0) && vpu->bslen) {
 			ret = 0;
 			dev_dbg(vpu->vpu.dev, "[%d:%d] wait bs_complete finish\n", current->tgid, current->pid);
-		} else if (ret == -ERESTARTSYS) {
-			/* killable wait: only a fatal signal gets here; stop the core, no restart */
-			dev_dbg(vpu->vpu.dev, "[%d:%d] fatal signal, stopping the core\n", current->tgid, current->pid);
-			if (vpu_reset(dev) < 0)
-				dev_warn(dev, "vpu reset failed\n");
-			vpu->bslen = 0;
-			bs_cnt = 0;
-			ret = -EINTR;
-			return ret;
 		} else {
-			dev_warn(dev, "[%d:%d] wait_for_bs_completion timeout\n", current->tgid, current->pid);
+			dev_warn(dev, "[%d:%d] bs wait: section without a length\n", current->tgid, current->pid);
 #ifdef DUMP_HELIX_REG
 			dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state start------\n", __func__, __LINE__);
 			helix_show_internal_state(vpu);
@@ -471,7 +464,8 @@ hard_vpu_wait_bs_restart:
 			if (vpu_reset(dev) < 0) {
 				dev_warn(dev, "vpu reset failed\n");
 			}
-			goto hard_vpu_wait_bs_restart;
+			bs_cnt = 0;
+			return -1;
 		}
 		cnode->output_len = vpu->bslen;
 		cnode->status = vpu->status;
