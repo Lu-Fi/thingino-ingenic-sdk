@@ -138,7 +138,16 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 {
 	int i = 0;
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+	unsigned long flags;
 	struct jpeg_reg_info *chn = (struct jpeg_reg_info *)phys_to_virt((unsigned long)cnode->dma_addr);
+
+	/* the core was reset: drop what an abandoned job left behind */
+	spin_lock_irqsave(&vpu->slock, flags);
+	vpu_writel(vpu, JPEG_INTR_CLR, 0x1f);
+	reinit_completion(&vpu->done);
+	vpu->bslen = 0;
+	vpu->status = 0;
+	spin_unlock_irqrestore(&vpu->slock, flags);
 
 	//jpeg v1.2
 	if (cnode->codecdir == HWJPEGENC) {

@@ -196,6 +196,7 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 	unsigned int valid_data_line = 0;
 	unsigned int overflow_cnt = 0;
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+	unsigned long flags;
 	struct timespec64 ts;
 	uint64_t time = 0;
 
@@ -205,6 +206,13 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 	helix_show_internal_state(vpu);
 	dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state end------\n", __func__, __LINE__);
 #endif
+
+	/* the core was reset: drop what an abandoned job left behind */
+	spin_lock_irqsave(&vpu->slock, flags);
+	reinit_completion(&vpu->done);
+	vpu->bslen = 0;
+	vpu->status = 0;
+	spin_unlock_irqrestore(&vpu->slock, flags);
 
 	unsigned long slock_flag = 0;
 	spin_lock_irqsave(&vpu->slock, slock_flag);
