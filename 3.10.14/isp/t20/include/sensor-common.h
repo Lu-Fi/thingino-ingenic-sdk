@@ -142,4 +142,18 @@ static inline void __sinfo_i2c_del_driver(struct i2c_driver *drv)
 
 #endif /* TX_ISP_SINFO_NO_HOOK */
 
+#include <linux/math64.h>
+
+/*
+ * fps is (num << 16) | den. Return clk * den / div / num with a 64-bit
+ * intermediate: clk * den overflows 32 bits for fractional rates such as
+ * 30000/1001. Same result as the 32-bit expression when that did not overflow.
+ */
+static inline unsigned int sensor_fps_scale(unsigned int clk, unsigned int div, int fps)
+{
+	u64 t = (u64)clk * (fps & 0xffff);
+
+	return (unsigned int)div_u64(div_u64(t, div), ((unsigned int)fps) >> 16);
+}
+
 #endif// __TX_SENSOR_COMMON_H__
