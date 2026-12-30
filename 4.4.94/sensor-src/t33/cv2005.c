@@ -1122,6 +1122,41 @@ static int cv2005_s_register(struct tx_isp_subdev *sd, const struct tx_isp_dbg_r
 	return 0;
 }
 
+#ifdef SENSOR_MIR_FLIP
+static int cv2005_write_hvflip(struct tx_isp_subdev *sd, int hvflip)
+{
+	unsigned char val = 0;
+	int ret = ISP_SUCCESS;
+
+	/* 2'b01:mirror,2'b10:filp */
+	switch(hvflip) {
+	case TX_ISP_SENSOR_HVFLIP_NOMAL:
+		ret += cv2005_write(sd, 0x3038, 0x05);
+		ret += cv2005_write(sd, 0x3034, 0x05);
+		val = 0x03;
+		break;
+	case TX_ISP_SENSOR_HVFLIP_HFLIP:
+		ret += cv2005_write(sd, 0x3038, 0x04);
+		ret += cv2005_write(sd, 0x3034, 0x05);
+		val = 0x02;
+		break;
+	case TX_ISP_SENSOR_HVFLIP_VFLIP:
+		ret += cv2005_write(sd, 0x3038, 0x05);
+		ret += cv2005_write(sd, 0x3034, 0x04);
+		val = 0x01;
+		break;
+	case TX_ISP_SENSOR_HVFLIP_HVFLIP:
+		ret +=cv2005_write(sd, 0x3038, 0x04);
+		ret +=cv2005_write(sd, 0x3034, 0x04);
+		val = 0x00;
+		break;
+	}
+	ret += cv2005_write(sd, 0x3028, val);
+
+	return ret;
+}
+#endif /* SENSOR_MIR_FLIP */
+
 static int cv2005_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init)
 {
 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
@@ -1134,6 +1169,12 @@ static int cv2005_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init
 #endif /* ZRT_SENSOR_WITHOUT_INIT */
 			if (ret)
 				return ret;
+#ifdef SENSOR_MIR_FLIP
+			/* the init list leaves the flip registers of the last session */
+			ret = cv2005_write_hvflip(sd, sensor->video.hvflip_mode);
+			if (ret)
+				return ret;
+#endif /* SENSOR_MIR_FLIP */
 			sensor->video.state = TX_ISP_MODULE_INIT;
 		}
 		if (sensor->video.state == TX_ISP_MODULE_INIT) {
@@ -1301,36 +1342,10 @@ static int cv2005_set_hvflip(struct tx_isp_subdev *sd, void *arg)
 	struct tx_isp_hvflip_par *par = (struct tx_isp_hvflip_par *)arg;
 	struct tx_isp_sensor *sensor = tx_isp_get_subdev_hostdata(sd);
 	int ret = ISP_SUCCESS;
-	unsigned char val = 0;
 
 	par->drop_frame = 0;
 	par->reset = 0;
-	// return 0;
-	/* 2'b01:mirror,2'b10:filp */
-	// ret = cv2005_read(sd, 0x3028, &val);
-	switch(par->hvflip) {
-	case TX_ISP_SENSOR_HVFLIP_NOMAL:
-		ret += cv2005_write(sd, 0x3038, 0x05);
-		ret += cv2005_write(sd, 0x3034, 0x05);
-		val = 0x03;
-		break;
-	case TX_ISP_SENSOR_HVFLIP_HFLIP:
-		ret += cv2005_write(sd, 0x3038, 0x04);
-		ret += cv2005_write(sd, 0x3034, 0x05);
-		val = 0x02;
-		break;
-	case TX_ISP_SENSOR_HVFLIP_VFLIP:
-		ret += cv2005_write(sd, 0x3038, 0x05);
-		ret += cv2005_write(sd, 0x3034, 0x04);
-		val = 0x01;
-		break;
-	case TX_ISP_SENSOR_HVFLIP_HVFLIP:
-		ret +=cv2005_write(sd, 0x3038, 0x04);
-		ret +=cv2005_write(sd, 0x3034, 0x04);
-		val = 0x00;
-		break;
-	}
-	ret += cv2005_write(sd, 0x3028, val);
+	ret = cv2005_write_hvflip(sd, par->hvflip);
 
 	sensor->video.hvflip_mode = par->hvflip;
 	sensor->video.mbus_change = 1;
@@ -1637,7 +1652,8 @@ static int cv2005_probe(struct i2c_client *client,
 	video = &sensor->video;
 
 #ifdef SENSOR_MIR_FLIP
-	sensor->video.hvflip_mode = TX_ISP_SENSOR_HVFLIP_NOMAL;
+	/* the state of the chip after power on */
+	sensor->video.hvflip_mode = TX_ISP_SENSOR_HVFLIP_HVFLIP;
 #endif /* SENSOR_MIR_FLIP */
 	sensor->video.attr = &cv2005_attr;
 	sensor->dev = &client->dev;
