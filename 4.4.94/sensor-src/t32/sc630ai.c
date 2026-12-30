@@ -1652,7 +1652,7 @@ static int sc630ai_setting_select(struct tx_isp_subdev *sd, int deboot)
 		sc630ai_attr.data_type = TX_SENSOR_DATA_TYPE_LINEAR;
 
 		sc630ai_attr.again.value = 65536;
-		sc630ai_attr.again.max = 195872;
+		sc630ai_attr.again.max = 195383; /* entry of sc630ai_again_lut */
 		sc630ai_attr.again.min = 0;
 		sc630ai_attr.again.apply_delay = 2;
 
