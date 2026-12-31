@@ -497,19 +497,25 @@ find_vpu_try_point:
 		list_del_init(cnode->vlist);
 		spin_unlock_irqrestore(&fvlist->slock, fvflag);
 
+		/*
+		 * ops->open resets the core and may sleep, so it runs without
+		 * vlist->slock.  The vlist is off the free list here, no other
+		 * request can open it.  Its error (-EIO: hung core) is passed on.
+		 */
 		spin_lock_irqsave(&vlist->slock, vlflag);
 		if (vlist->user_cnt == 0) {
-			if ((vlist->phase == INIT_VPU) && (vpu->ops->open)
-					&& ((ret = vpu->ops->open(vpu->dev)) >= 0)) {
-				vlist->phase = OPEN_VPU;
-				dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] vpu_open success\n", __func__, __LINE__);
-				vlist->user_cnt++;
-			} else {
-				spin_unlock_irqrestore(&vlist->slock, vlflag);
+			bool can_open = (vlist->phase == INIT_VPU) && vpu->ops->open;
+
+			spin_unlock_irqrestore(&vlist->slock, vlflag);
+			ret = can_open ? vpu->ops->open(vpu->dev) : -EINVAL;
+			if (ret < 0) {
 				dev_err(sc->mdev.this_device, "[fun:%s,line:%d] vpu_open failed\n", __func__, __LINE__);
-				ret = -EINVAL;
 				goto err_vpu_open;
 			}
+			spin_lock_irqsave(&vlist->slock, vlflag);
+			vlist->phase = OPEN_VPU;
+			dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] vpu_open success\n", __func__, __LINE__);
+			vlist->user_cnt++;
 		}
 		vlist->tgid = current->tgid;
 		vlist->pid = current->pid;
