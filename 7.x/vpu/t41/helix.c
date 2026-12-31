@@ -175,6 +175,7 @@ void helix_show_internal_state(struct jz_vpu_helix *vpu)
 static long vpu_start(struct device *dev, const struct channel_node * const cnode)
 {
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+	unsigned long flags;
 	//struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
 
 #ifdef DUMP_HELIX_REG
@@ -182,6 +183,13 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
 	helix_show_internal_state(vpu);
 	dev_info(vpu->vpu.dev, "------%s(%d)helix_show_internal_state end------\n", __func__, __LINE__);
 #endif
+
+	/* the core was reset: drop what an abandoned job left behind */
+	spin_lock_irqsave(&vpu->slock, flags);
+	reinit_completion(&vpu->done);
+	vpu->bslen = 0;
+	vpu->status = 0;
+	spin_unlock_irqrestore(&vpu->slock, flags);
 
     vpu_writel(vpu, REG_SCH_GLBC, SCH_GLBC_HIAXI | SCH_INTE_RESERR | SCH_INTE_ACFGERR
             | SCH_INTE_BSERR | SCH_INTE_ENDF);
@@ -206,8 +214,7 @@ static long vpu_wait_complete(struct device *dev, struct channel_node * const cn
 	long ret = 0, bsreadcnt = 3;
 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
 
-hard_vpu_wait_restart:
-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+	ret = wait_for_completion_killable_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
 	if ((ret > 0) && (cnode->codecdir == HWJPEGDEC)) {
 		vpu->bslen = vpu_readl(vpu, REG_JPGC_MCUS);
 		vpu->cmpx = 0;
@@ -227,8 +234,12 @@ hard_vpu_wait_restart:
 		ret = 0;
 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
 	} else if (ret == -ERESTARTSYS) {
-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
-		goto hard_vpu_wait_restart;
+		/* killable wait: only a fatal signal gets here; stop the core, no restart */
+		dev_dbg(vpu->vpu.dev, "[%d:%d] fatal signal, stopping the core\n", current->tgid, current->pid);
+		if (vpu_reset(dev) < 0)
+			dev_warn(dev, "vpu reset failed\n");
+		vpu->bslen = 0;
+		ret = -EINTR;
 	} else {
 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
 		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu,REG_SCH_STAT));
