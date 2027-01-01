@@ -627,6 +627,8 @@ static long dsp_create_dma_chan(struct audio_route *route)
 			flags);
 	if (!desc) {
 		dev_err(NULL, "cannot prepare slave dma\n");
+		pr_kfree(manage->fragments);
+		manage->fragments = NULL;
 		ret = -EINVAL;
 		goto out;
 	}
@@ -652,7 +654,8 @@ static int dsp_destroy_dma_chan(struct audio_route *route)
 	struct audio_pipe *pipe = NULL;
 	long ret = AUDIO_SUCCESS;
 
-	if(route->state != AUDIO_BUSY_STATE)
+	/* a failed enable comes here before the route is busy */
+	if(!route->manage.fragments)
 		goto out;
 
 	/* the timer uses the fragments of a busy route */
