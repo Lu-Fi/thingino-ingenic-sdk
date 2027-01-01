@@ -416,7 +416,7 @@ static void deinit_dma_config(struct ingenic_dmic *dmic, struct device *dev)
 #ifdef CONFIG_KERNEL_5_15
 		dma_free_noncoherent(dev, dmic->pipe->reservesize, dmic->pipe->vaddr, dmic->pipe->paddr, DMA_FROM_DEVICE);
 #else
-		dmam_free_noncoherent(dev, dmic->pipe->reservesize, dmic->pipe->vaddr, dmic->pipe->paddr);
+		dma_free_noncoherent(dev, dmic->pipe->reservesize, dmic->pipe->vaddr, dmic->pipe->paddr);
 #endif
 		dmic->pipe->vaddr = NULL;
 	}
@@ -582,8 +582,9 @@ static int ingenic_dmic_platform_probe(struct platform_device *pdev)
 	return 0;
 
 failed_register_dmic_pipe:
-	deinit_dma_config(dmic, &pdev->dev);
+	clk_disable_unprepare(dmic->clk);
 err_get_dmic_clk:
+	deinit_dma_config(dmic, &pdev->dev);
 err_init_dma_config:
 err_set_gpio_func:
 	kfree(dmic_info);
@@ -623,8 +624,7 @@ static int ingenic_dmic_platform_remove(struct platform_device *pdev)
 	platform_device_unregister(subdevs[2]);
 	platform_driver_unregister(&ingenic_dmic_fmtcov_driver);
 	deinit_dma_config(dmic, &pdev->dev);
-	//clk_disable(dmic->clk);
-	//clk_put(dmic->clk);
+	clk_disable_unprepare(dmic->clk);
 
 	kfree(dmic->info);
 	kfree(dmic->pipe);
